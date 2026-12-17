@@ -1,0 +1,1360 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<meta name="color-scheme" content="light dark" />
+<link rel="icon" href="data:," />
+<title>弱視・LD用シンプル写真OCRビュアー</title>
+<style>
+  :root{
+    --bg:#eef1f4; --panel:#ffffff; --ink:#111418; --sub:#3c4652;
+    --line:#111418; --accent:#005fcc; --accent-ink:#ffffff;
+    --highlight:#ffe600; --read-bg:#fff6bf; --stage:#23272e;
+    --ok:#0b6e2f; --danger:#b00020; --chip:#e3ebf5;
+    --read-size:34px; --list-size:26px;
+  }
+  body[data-theme="dark"]{
+    --bg:#000000; --panel:#0d0d0d; --ink:#ffffff; --sub:#e8e8e8;
+    --line:#ffffff; --accent:#4da3ff; --accent-ink:#000000;
+    --highlight:#ffe600; --read-bg:#1c1c00; --stage:#000000;
+    --ok:#5ee08a; --danger:#ff8a94; --chip:#1d2733;
+  }
+  body[data-theme="yellow"]{
+    --bg:#000000; --panel:#050505; --ink:#ffe600; --sub:#ffe600;
+    --line:#ffe600; --accent:#ffe600; --accent-ink:#000000;
+    --highlight:#00e5ff; --read-bg:#111100; --stage:#000000;
+    --ok:#7dff8a; --danger:#ffb3ba; --chip:#222200;
+  }
+  body[data-textsize="s"]{ --read-size:26px; --list-size:21px; }
+  body[data-textsize="m"]{ --read-size:34px; --list-size:26px; }
+  body[data-textsize="l"]{ --read-size:44px; --list-size:32px; }
+  body[data-textsize="xl"]{ --read-size:58px; --list-size:40px; }
+
+  *{ box-sizing:border-box; }
+  [hidden]{ display:none !important; }
+  html{ -webkit-text-size-adjust:100%; height:100%; }
+  body{
+    margin:0; height:100vh; height:100dvh; overflow:hidden;
+    background:var(--bg); color:var(--ink);
+    font-family:"Hiragino Sans","Hiragino Kaku Gothic ProN","Yu Gothic UI","Yu Gothic","Noto Sans JP",sans-serif;
+    letter-spacing:.03em; line-height:1.6;
+  }
+  button,select,input{ font:inherit; color:inherit; }
+  button{ cursor:pointer; -webkit-tap-highlight-color:transparent; }
+  button:focus-visible,select:focus-visible,input:focus-visible,[tabindex]:focus-visible{
+    outline:4px solid var(--accent); outline-offset:-4px;
+  }
+  button[disabled]{ opacity:.4; cursor:default; }
+
+  /* ---------- fixed 3-row skeleton: top bar / stage / bottom bar ---------- */
+  .app{
+    height:100%; display:grid; grid-template-rows:auto minmax(0,1fr) auto;
+  }
+  .bar{
+    background:var(--panel); z-index:50;
+    display:flex; align-items:stretch; gap:6px;
+    padding-left:max(env(safe-area-inset-left,0px),8px);
+    padding-right:max(env(safe-area-inset-right,0px),8px);
+  }
+  .bar.top{
+    border-bottom:3px solid var(--line);
+    padding-top:max(env(safe-area-inset-top,0px),6px);
+    padding-bottom:6px;
+  }
+  .bar.bottom{
+    border-top:3px solid var(--line);
+    padding-top:6px;
+    padding-bottom:max(env(safe-area-inset-bottom,0px), var(--bottom-padding,0px), 6px);
+    justify-content:center;
+  }
+  .bar .group{ display:flex; align-items:stretch; gap:6px; }
+  .bar.top .group:first-child{ flex:1.3 1 0; }
+  .bar.top .group.modes{ flex:3 1 0; justify-content:center; }
+  .bar.top .group:last-child{ flex:3 1 0; }
+  .bar .group + .group{ border-left:3px solid var(--chip); padding-left:6px; }
+  .bar.bottom .group{ flex:1 1 auto; max-width:980px; }
+
+  .bar-btn{
+    flex:1 1 0; min-width:0; max-width:150px; min-height:64px;
+    padding:5px 4px 7px; border:3px solid transparent; border-radius:14px;
+    background:transparent; color:var(--ink);
+    font-size:15px; font-weight:800; line-height:1.2; letter-spacing:0;
+    display:flex; flex-direction:column; align-items:center; justify-content:center; gap:3px;
+    white-space:nowrap;
+  }
+  .bar-btn svg{ width:28px; height:28px; flex:none; }
+  .bar-btn:active{ transform:translateY(1px); }
+  .bar-btn.primary{ background:var(--accent); color:var(--accent-ink); border-color:var(--line); flex:1.25 1 0; }
+  /* selected: colour + thick frame + underline bar (not colour alone) */
+  .bar-btn[aria-pressed="true"]{
+    background:var(--accent); color:var(--accent-ink); border-color:var(--line);
+    box-shadow:inset 0 -9px 0 var(--highlight);
+  }
+  @media (max-width:640px){
+    .bar{ gap:3px; padding-left:max(env(safe-area-inset-left,0px),4px); padding-right:max(env(safe-area-inset-right,0px),4px); }
+    .bar .group{ gap:3px; }
+    .bar .group + .group{ padding-left:3px; }
+    .bar-btn{ min-height:60px; font-size:11.5px; padding:4px 0 6px; border-radius:11px; }
+    .bar-btn svg{ width:24px; height:24px; }
+  }
+
+  /* ---------- central stage (only this area switches) ---------- */
+  .stage-wrap{ position:relative; min-height:0; overflow:hidden; background:var(--stage); }
+  .view{ position:absolute; inset:0; }
+  .view.sheet-view{ background:var(--bg); overflow-y:auto; -webkit-overflow-scrolling:touch; }
+  .sheet{
+    max-width:880px; margin:0 auto; padding:94px 16px 28px;
+    display:flex; flex-direction:column; gap:14px;
+  }
+  .sheet h2.view-title{ font-size:30px; margin:0; line-height:1.35; }
+  .sheet h2.view-title:focus{ outline:4px solid var(--accent); outline-offset:4px; }
+  .sheet .lead{ font-size:19px; color:var(--sub); margin:-6px 0 0; }
+
+  .stage{
+    position:absolute; inset:0; background:var(--stage);
+    overflow:hidden; touch-action:none; user-select:none; -webkit-user-select:none;
+    -webkit-touch-callout:none;
+  }
+  .world{ position:absolute; left:0; top:0; transform-origin:0 0; will-change:transform; }
+  .world canvas.photo{ display:block; width:100%; height:100%; background:#fff; }
+  .world canvas.photo.f-contrast{ filter:grayscale(1) contrast(1.45) brightness(1.06); }
+  .world canvas.photo.f-invert{ filter:invert(1) hue-rotate(180deg); }
+  .world canvas.photo.f-bright{ filter:brightness(1.18) contrast(1.18) saturate(1.1); }
+  .boxes{ position:absolute; inset:0; }
+  .box{
+    position:absolute; border:2px solid rgba(0,95,204,.55);
+    background:rgba(0,95,204,.07); border-radius:3px; pointer-events:none;
+  }
+  body[data-theme="dark"] .box,body[data-theme="yellow"] .box{ border-color:rgba(255,230,0,.6); background:rgba(255,230,0,.06); }
+  .box.selected{
+    border:3px solid #111; background:rgba(255,230,0,.55);
+    box-shadow:0 0 0 3px var(--highlight);
+  }
+  .boxes.hidden .box{ display:none; }
+  .boxes.hidden .box.selected{ display:block; }
+  #trail{ position:absolute; inset:0; width:100%; height:100%; pointer-events:none; }
+
+  /* status pill: overlays the stage, never resizes the photo */
+  .status{
+    position:absolute; left:10px; top:10px; z-index:30;
+    max-width:min(94%,620px); pointer-events:none;
+    background:var(--panel); color:var(--ink); border:3px solid var(--line);
+    border-radius:14px; padding:7px 14px; font-size:17px; font-weight:700; line-height:1.45;
+  }
+  .status.error{ color:var(--danger); }
+
+  /* selected text: fixed strip overlaid at the bottom of the photo */
+  .read-strip{
+    position:absolute; left:10px; right:10px; bottom:10px; z-index:20;
+    background:var(--read-bg); border:3px solid var(--line); border-radius:16px;
+    padding:10px 16px; max-height:34%; overflow-y:auto; -webkit-overflow-scrolling:touch;
+    font-size:var(--read-size); font-weight:700; line-height:1.55; letter-spacing:.06em;
+    white-space:pre-wrap; word-break:break-word;
+  }
+  .read-strip.placeholder{
+    font-size:18px; font-weight:700; color:var(--sub); line-height:1.45;
+    pointer-events:none;
+  }
+
+  .zoombar{
+    position:absolute; right:10px; top:50%; transform:translateY(-50%); z-index:21;
+    display:flex; flex-direction:column; gap:8px; align-items:stretch;
+  }
+  .zoombar button{
+    width:58px; height:58px; padding:0; border-radius:14px;
+    border:3px solid var(--line); background:var(--panel); color:var(--ink);
+    font-size:26px; font-weight:800; line-height:1;
+  }
+  .zoombar .zoom-pct{
+    display:flex; align-items:center; justify-content:center; width:58px; min-height:40px;
+    background:var(--panel); border:3px solid var(--line); border-radius:14px;
+    font-size:15px; font-weight:800;
+  }
+
+  .empty{
+    position:absolute; inset:0; z-index:4; width:100%; height:100%;
+    background:transparent; border:0; color:#fff; padding:24px 24px 110px;
+    display:flex; flex-direction:column; align-items:center; justify-content:center; gap:14px;
+    text-align:center;
+  }
+  body[data-theme="yellow"] .empty{ color:var(--ink); }
+  .empty svg{ width:84px; height:84px; }
+  .empty .big{ font-size:30px; font-weight:800; line-height:1.4; }
+  .empty .small{ font-size:19px; line-height:1.6; max-width:560px; }
+  .empty[hidden]{ display:none; }
+
+  .progress{
+    position:absolute; left:50%; top:50%; transform:translate(-50%,-50%); z-index:25;
+    width:min(92%,560px);
+    background:var(--panel); border:3px solid var(--line); border-radius:16px;
+    padding:16px;
+  }
+  .progress[hidden]{ display:none; }
+  .progress .p-label{ font-size:21px; font-weight:800; margin-bottom:8px; }
+  .progress .bar{ height:22px; border:3px solid var(--line); border-radius:999px; overflow:hidden; background:var(--chip); padding:0; }
+  .progress .bar i{ display:block; height:100%; width:0%; background:var(--accent); transition:width .2s; }
+  .progress .p-row{ display:flex; justify-content:space-between; align-items:center; gap:10px; margin-top:10px; }
+  .progress .p-pct{ font-size:20px; font-weight:800; }
+  .progress button{
+    min-height:52px; padding:6px 18px; border-radius:12px; font-size:18px; font-weight:700;
+    border:3px solid var(--line); background:var(--panel); color:var(--ink);
+  }
+
+  /* ---------- list / settings sheets ---------- */
+  .card{
+    background:var(--panel); border:3px solid var(--line); border-radius:20px; padding:16px;
+  }
+  .card h3{ font-size:21px; margin:0 0 12px; line-height:1.4; }
+  .btn{
+    min-height:58px; padding:10px 20px; border:3px solid var(--line);
+    border-radius:16px; background:var(--panel); color:var(--ink);
+    font-size:19px; font-weight:700; line-height:1.25;
+    display:inline-flex; align-items:center; gap:10px; justify-content:center;
+  }
+  .btn:active{ transform:translateY(1px); }
+  .btn.primary{ background:var(--accent); color:var(--accent-ink); }
+  .btn svg{ width:25px; height:25px; flex:none; }
+  .btn.wide{ width:100%; margin-top:12px; }
+  .btnrow{ display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  @media (max-width:560px){ .btnrow{ grid-template-columns:1fr; } }
+
+  .seg{ display:grid; gap:8px; }
+  .seg.cols2{ grid-template-columns:repeat(2,1fr); }
+  .seg.cols3{ grid-template-columns:repeat(3,1fr); }
+  .seg.cols4{ grid-template-columns:repeat(4,1fr); }
+  .seg button{
+    min-height:60px; padding:8px 6px; border:3px solid var(--line); border-radius:14px;
+    background:var(--panel); color:var(--ink); font-size:18px; font-weight:800; line-height:1.3;
+    display:flex; flex-direction:column; align-items:center; justify-content:center; gap:2px;
+  }
+  .seg button[aria-pressed="true"]{
+    background:var(--accent); color:var(--accent-ink);
+    box-shadow:inset 0 -8px 0 var(--highlight);
+  }
+  .field{ margin-top:16px; }
+  .field:first-of-type{ margin-top:0; }
+  .field label{ display:block; font-size:18px; font-weight:800; margin-bottom:8px; }
+  .field select{
+    width:100%; min-height:58px; font-size:19px; font-weight:700;
+    border:3px solid var(--line); border-radius:14px; background:var(--panel);
+    color:var(--ink); padding:8px 12px;
+  }
+  .slider-row{ display:flex; align-items:center; gap:12px; margin-top:16px; font-size:18px; font-weight:700; }
+  .slider-row input[type="range"]{ flex:1; min-height:48px; accent-color:var(--accent); }
+  .slider-row .val{ min-width:64px; text-align:right; font-variant-numeric:tabular-nums; }
+  .toggle{
+    width:100%; min-height:58px; margin-top:16px; border:3px solid var(--line);
+    border-radius:14px; background:var(--panel); color:var(--ink);
+    font-size:19px; font-weight:800; display:flex; align-items:center; justify-content:space-between; padding:8px 16px;
+  }
+  .toggle .state{ background:var(--chip); border:2px solid var(--line); border-radius:999px; padding:2px 16px; }
+  .toggle[aria-pressed="true"] .state{ background:var(--accent); color:var(--accent-ink); }
+
+  .privacy{
+    display:flex; gap:12px; align-items:flex-start;
+    background:var(--panel); border:3px solid var(--line); border-radius:20px;
+    padding:14px 16px; font-size:18px; font-weight:700;
+  }
+  .privacy svg{ width:28px; height:28px; flex:none; margin-top:2px; }
+  .privacy small{ display:block; font-weight:400; color:var(--sub); font-size:16px; margin-top:4px; }
+
+  .lines{ display:flex; flex-direction:column; gap:8px; }
+  .line-btn{
+    text-align:left; width:100%; min-height:62px; padding:12px 16px;
+    border:3px solid var(--line); border-radius:14px; background:var(--panel); color:var(--ink);
+    font-size:var(--list-size); font-weight:700; line-height:1.6; letter-spacing:.05em;
+    display:flex; gap:14px; align-items:flex-start;
+  }
+  .line-btn .no{
+    flex:none; font-size:17px; font-weight:800; background:var(--chip);
+    border:2px solid var(--line); border-radius:999px; min-width:42px; height:42px;
+    display:flex; align-items:center; justify-content:center; margin-top:4px;
+  }
+  .line-btn.current{ background:var(--read-bg); box-shadow:inset 0 0 0 3px var(--highlight), inset 0 -8px 0 var(--highlight); }
+  .lines .none{ font-size:20px; color:var(--sub); padding:8px 2px; }
+
+  details.help{ background:var(--panel); border:3px solid var(--line); border-radius:20px; padding:6px 18px; }
+  details.help summary{
+    min-height:58px; display:flex; align-items:center; font-size:21px; font-weight:800; cursor:pointer;
+  }
+  details.help .body{ font-size:18px; line-height:1.8; padding-bottom:14px; }
+  details.help ol,details.help ul{ padding-left:1.4em; margin:8px 0; }
+  @media (prefers-reduced-motion:reduce){ *{ transition:none !important; } }
+</style>
+</head>
+<body data-theme="light" data-textsize="m">
+<div class="app">
+
+  <!-- ===== top bar (fixed) ===== -->
+  <header class="bar top">
+    <div class="group">
+      <button class="bar-btn primary" id="pickBtn" type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+        写真を選ぶ
+      </button>
+    </div>
+    <div class="group modes" role="group" aria-label="使い方（モード）">
+      <button class="bar-btn" type="button" data-mode="move" aria-pressed="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 9l-3 3 3 3M9 5l3-3 3 3M15 19l-3 3-3-3M19 9l3 3-3 3M2 12h20M12 2v20"/></svg>
+        動かす
+      </button>
+      <button class="bar-btn" type="button" data-mode="tap" aria-pressed="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 11.5V5a1.5 1.5 0 0 1 3 0v5m0-6.5a1.5 1.5 0 0 1 3 0V10m0-5a1.5 1.5 0 0 1 3 0v7m0-4a1.5 1.5 0 0 1 3 0v6a7 7 0 0 1-7 7h-1c-2.5 0-4-1-5.5-3.5L4 14c-.6-1.2.8-2.4 2-1.6L7.5 13V7a1.5 1.5 0 0 1 1.5-1.5z"/></svg>
+        タップ
+      </button>
+      <button class="bar-btn" type="button" data-mode="trace" aria-pressed="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17c4-8 7-8 9-3s5 4 9-4"/><circle cx="3" cy="17" r="1.6" fill="currentColor"/><circle cx="21" cy="10" r="1.6" fill="currentColor"/></svg>
+        なぞる
+      </button>
+    </div>
+    <div class="group" role="group" aria-label="画面の切り替え">
+      <button class="bar-btn" type="button" data-view="photo" aria-pressed="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
+        写真
+      </button>
+      <button class="bar-btn" type="button" data-view="list" aria-pressed="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 6h13M8 12h13M8 18h13"/><circle cx="4" cy="6" r="1.4" fill="currentColor"/><circle cx="4" cy="12" r="1.4" fill="currentColor"/><circle cx="4" cy="18" r="1.4" fill="currentColor"/></svg>
+        一覧
+      </button>
+      <button class="bar-btn" type="button" data-view="settings" aria-pressed="false">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3.2"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        設定
+      </button>
+    </div>
+  </header>
+
+  <!-- ===== central stage: only this area switches ===== -->
+  <main class="stage-wrap" id="stageWrap">
+
+    <section class="view" id="viewPhoto" aria-label="写真">
+      <div class="stage" id="stage" tabindex="0" role="application"
+           aria-label="写真表示エリア。ピンチで拡大、ドラッグで移動できます。モードによりタップやなぞりで読み上げます。">
+        <div class="world" id="world" hidden>
+          <canvas class="photo" id="photoCanvas" aria-label="選んだ写真"></canvas>
+          <div class="boxes" id="boxes"></div>
+        </div>
+        <canvas id="trail" aria-hidden="true"></canvas>
+        <button class="empty" id="emptyBtn" type="button">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/></svg>
+          <span class="big">ここをタップして写真を選ぶ</span>
+          <span class="small">プリントや本、掲示物などを撮った写真を選んでください。文字を読み取って、タップしたところやなぞったところを声で読みます。写真は外部へ送信されません。</span>
+        </button>
+        <div class="zoombar" id="zoombar" hidden>
+          <button type="button" id="zoomInBtn" aria-label="大きくする">＋</button>
+          <span class="zoom-pct" id="zoomPct" aria-label="拡大率">100%</span>
+          <button type="button" id="zoomOutBtn" aria-label="小さくする">−</button>
+        </div>
+        <div class="read-strip placeholder" id="readText">タップしたり、なぞったりした文字が、ここに大きく出ます。</div>
+      </div>
+    </section>
+
+    <section class="view sheet-view" id="viewList" aria-labelledby="listTitle" hidden>
+      <div class="sheet">
+        <h2 class="view-title" id="listTitle" tabindex="-1">読み取った文字の一覧</h2>
+        <p class="lead">行をタップすると、その行を読み上げて、写真の中でその行を光らせます。上の「写真」ボタンで写真に戻れます。</p>
+        <div class="btnrow">
+          <button class="btn" id="copyBtn" type="button" disabled>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+            文字をコピー
+          </button>
+          <button class="btn" id="downloadBtn" type="button" disabled>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M7 10l5 5 5-5M12 15V3"/></svg>
+            テキストで保存
+          </button>
+        </div>
+        <div class="lines" id="lines">
+          <div class="none">まだ文字は読み取られていません。</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="view sheet-view" id="viewSettings" aria-labelledby="settingsTitle" hidden>
+      <div class="sheet">
+        <h2 class="view-title" id="settingsTitle" tabindex="-1">設定</h2>
+        <p class="lead">上の「写真」ボタンで写真に戻れます。設定はすぐに反映されます。</p>
+
+        <div class="privacy" role="note">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+          <div>
+            写真は外部へ送信されません。文字の読み取り（OCR）はこの端末のブラウザの中で行います。
+            <small>初回だけ、OCRエンジンと言語データをCDNから読み込むためインターネット接続が必要です。写真そのものは送られません。</small>
+          </div>
+        </div>
+
+        <section class="card" aria-labelledby="photoToolsTitle">
+          <h3 id="photoToolsTitle">写真の操作</h3>
+          <div class="btnrow">
+            <button class="btn" id="sampleBtn" type="button">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M16 13H8M16 17H8"/></svg>
+              サンプルで試す
+            </button>
+            <button class="btn" id="rotateBtn" type="button" disabled>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+              回転して読み直す
+            </button>
+          </div>
+        </section>
+
+        <section class="card" aria-labelledby="readSettingsTitle">
+          <h3 id="readSettingsTitle">読み方</h3>
+          <div class="field">
+            <label>読む単位</label>
+            <div class="seg cols2" role="group" aria-label="読む単位の切り替え">
+              <button type="button" data-unit="word" aria-pressed="false">ことば</button>
+              <button type="button" data-unit="line" aria-pressed="true">行</button>
+            </div>
+          </div>
+          <div class="slider-row">
+            <label for="rateRange">声の速さ</label>
+            <input type="range" id="rateRange" min="0.6" max="1.4" step="0.1" value="0.9" />
+            <span class="val" id="rateVal">0.9倍</span>
+          </div>
+        </section>
+
+        <section class="card" aria-labelledby="viewSettingsTitle">
+          <h3 id="viewSettingsTitle">見え方の設定</h3>
+          <div class="field">
+            <label>色</label>
+            <div class="seg cols3" role="group" aria-label="色の切り替え">
+              <button type="button" data-theme-btn="light" aria-pressed="true">白地に黒</button>
+              <button type="button" data-theme-btn="dark" aria-pressed="false">黒地に白</button>
+              <button type="button" data-theme-btn="yellow" aria-pressed="false">黒地に黄</button>
+            </div>
+          </div>
+          <div class="field">
+            <label>文字の大きさ</label>
+            <div class="seg cols4" role="group" aria-label="文字の大きさ">
+              <button type="button" data-textsize-btn="s" aria-pressed="false">小</button>
+              <button type="button" data-textsize-btn="m" aria-pressed="true">中</button>
+              <button type="button" data-textsize-btn="l" aria-pressed="false">大</button>
+              <button type="button" data-textsize-btn="xl" aria-pressed="false">特大</button>
+            </div>
+          </div>
+          <div class="field">
+            <label for="filterSelect">写真の見え方</label>
+            <select id="filterSelect">
+              <option value="">そのまま</option>
+              <option value="f-contrast">白黒くっきり</option>
+              <option value="f-invert">色を反転</option>
+              <option value="f-bright">明るく濃く</option>
+            </select>
+          </div>
+          <button class="toggle" id="boxesToggle" type="button" aria-pressed="true">
+            文字の枠を表示 <span class="state" id="boxesState">する</span>
+          </button>
+        </section>
+
+        <section class="card" aria-labelledby="ocrTitle">
+          <h3 id="ocrTitle">文字の読み取り</h3>
+          <div class="field">
+            <label for="langSelect">ことばの種類</label>
+            <select id="langSelect">
+              <option value="jpn+eng" selected>日本語＋英語（横書き）</option>
+              <option value="jpn">日本語のみ（横書き）</option>
+              <option value="jpn_vert">日本語（縦書き）</option>
+              <option value="eng">英語のみ</option>
+            </select>
+          </div>
+          <button class="btn wide" id="reOcrBtn" type="button" disabled>この設定で読み直す</button>
+        </section>
+
+        <details class="help">
+          <summary>使い方と、このページについて</summary>
+          <div class="body">
+            <ol>
+              <li>上の<strong>「写真を選ぶ」</strong>で、プリントや本を撮った写真を選びます。文字の読み取りが自動で始まります。</li>
+              <li>写真は画面いっぱいに表示されます。<strong>ピンチ</strong>（2本の指を広げる）で拡大、<strong>ドラッグ</strong>で移動できます。右側の「＋」「−」でも変えられ、下の<strong>「全体に戻す」</strong>でいつでも全体表示に戻ります。</li>
+              <li><strong>タップ</strong>モードでは、読んでほしいところをタップするとその行（またはことば）を読みます。ドラッグすると写真が動きます。</li>
+              <li><strong>なぞる</strong>モードでは、読みたい文字の上を指でなぞって離すと、なぞった範囲をまとめて読みます。</li>
+              <li><strong>動かす</strong>モードでは、ドラッグで移動、ダブルタップで拡大と全体表示を切り替えます。</li>
+              <li>上の<strong>「一覧」</strong>で読み取った文字の一覧、<strong>「設定」</strong>で見え方や読み方を変えられます。上の<strong>「写真」</strong>で写真に戻ります。ボタンはいつも同じ場所にあります。</li>
+              <li>下のボタンで、前の行・もう一度・次の行・全文・止める、ができます。</li>
+            </ol>
+            <ul>
+              <li>写真は外部へ送信されず、文字の読み取り（OCR）は端末のブラウザ内で行います。初回だけOCRエンジンと言語データをCDNから読み込むため、インターネット接続が必要です。</li>
+              <li>このページは単一のHTMLファイルです。GitHub Pagesなどにそのまま置いて配布できます（iPadのSafariでの利用を想定しています）。</li>
+              <li>うまく読めないときは、文字が大きく写るように近づいて撮り直す、明るい場所で撮る、写真を回転して読み直す、縦書きなら「ことばの種類」を縦書きに変える、などを試してください。</li>
+              <li>読み取り結果には誤りが含まれることがあります。大切な内容は元の写真でも確認してください。</li>
+            </ul>
+          </div>
+        </details>
+      </div>
+    </section>
+
+    <div class="status" id="status" role="status" aria-live="polite">写真を選ぶか、「設定」の「サンプルで試す」を押してください。</div>
+
+    <div class="progress" id="progress" hidden>
+      <div class="p-label" id="progressLabel">文字を読み取っています…</div>
+      <div class="bar" aria-hidden="true"><i id="progressBar"></i></div>
+      <div class="p-row">
+        <span class="p-pct" id="progressPct">0%</span>
+        <button type="button" id="cancelOcrBtn">読み取りをやめる</button>
+      </div>
+    </div>
+  </main>
+
+  <!-- ===== bottom bar (fixed) ===== -->
+  <footer class="bar bottom">
+    <div class="group" role="group" aria-label="読み上げの操作">
+      <button class="bar-btn" id="prevLineBtn" type="button" disabled>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
+        前の行
+      </button>
+      <button class="bar-btn" id="speakBtn" type="button" disabled>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 2.64-6.36"/><path d="M3 3v6h6"/></svg>
+        もう一度
+      </button>
+      <button class="bar-btn" id="nextLineBtn" type="button" disabled>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 5l7 7-7 7"/></svg>
+        次の行
+      </button>
+      <button class="bar-btn" id="speakAllBtn" type="button" disabled>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5L6 9H2v6h4l5 4z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 5.5a9.4 9.4 0 0 1 0 13"/></svg>
+        全文
+      </button>
+      <button class="bar-btn" id="stopBtn" type="button">
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+        止める
+      </button>
+      <button class="bar-btn" id="zoomFitBtn" type="button" disabled>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M16 21h3a2 2 0 0 0 2-2v-3M8 21H5a2 2 0 0 1-2-2v-3"/></svg>
+        全体に戻す
+      </button>
+    </div>
+  </footer>
+</div>
+
+<input type="file" id="fileInput" accept="image/*" hidden />
+
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+<script>
+(function(){
+  "use strict";
+
+  var $ = function(id){ return document.getElementById(id); };
+  var stage=$("stage"), world=$("world"), photoCanvas=$("photoCanvas"), boxesEl=$("boxes"),
+      trail=$("trail"), emptyBtn=$("emptyBtn"), statusEl=$("status"),
+      progressEl=$("progress"), progressLabel=$("progressLabel"), progressBar=$("progressBar"),
+      progressPct=$("progressPct"), zoombar=$("zoombar"), zoomPct=$("zoomPct"),
+      readText=$("readText"), fileInput=$("fileInput");
+
+  var state = {
+    mode:"tap", unit:"line",
+    imgW:0, imgH:0, hasImage:false,
+    scale:1, fitScale:1, tx:0, ty:0,
+    lines:[], words:[], fullText:"",
+    selectedIds:{}, selectedText:"", currentLine:-1,
+    showBoxes:true, ocrWorker:null, ocrSeq:0, speaking:false,
+    view:"photo", centerOnReturn:false, pendingFit:false
+  };
+
+  /* ---------------- status / hint ---------------- */
+  function setStatus(msg, isError){
+    statusEl.textContent = msg;
+    statusEl.className = "status" + (isError ? " error" : "");
+  }
+  var HINTS = {
+    move:"ドラッグで移動、ピンチで拡大。ダブルタップで拡大／全体",
+    tap:"読みたいところをタップ。ドラッグで移動、ピンチで拡大",
+    trace:"読みたい文字をなぞって、指を離すと読みます。ピンチで拡大"
+  };
+  function updateHint(){
+    if(state.view !== "photo") return;
+    setStatus(state.hasImage ? HINTS[state.mode]
+      : "写真を選ぶか、「設定」の「サンプルで試す」を押してください。");
+  }
+
+  /* ---------------- view transform ---------------- */
+  function applyTransform(){
+    world.style.transform = "translate(" + state.tx + "px," + state.ty + "px) scale(" + state.scale + ")";
+    var pct = state.fitScale ? Math.round(state.scale / state.fitScale * 100) : 100;
+    zoomPct.textContent = pct + "%";
+  }
+  function clampPan(){
+    if(!state.hasImage) return;
+    var r = stage.getBoundingClientRect();
+    var w = state.imgW * state.scale, h = state.imgH * state.scale, m = 80;
+    state.tx = Math.min(r.width - m, Math.max(m - w, state.tx));
+    state.ty = Math.min(r.height - m, Math.max(m - h, state.ty));
+  }
+  function fitView(){
+    if(!state.hasImage) return;
+    var r = stage.getBoundingClientRect();
+    if(r.width < 10 || r.height < 10){ state.pendingFit = true; return; }
+    state.pendingFit = false;
+    state.fitScale = Math.min(r.width / state.imgW, r.height / state.imgH);
+    state.scale = state.fitScale;
+    state.tx = (r.width - state.imgW * state.scale) / 2;
+    state.ty = (r.height - state.imgH * state.scale) / 2;
+    applyTransform();
+  }
+  function zoomAt(cx, cy, factor){
+    if(!state.hasImage) return;
+    var min = state.fitScale * 0.5, max = state.fitScale * 12;
+    var next = Math.min(max, Math.max(min, state.scale * factor));
+    var k = next / state.scale;
+    state.tx = cx - (cx - state.tx) * k;
+    state.ty = cy - (cy - state.ty) * k;
+    state.scale = next;
+    clampPan(); applyTransform();
+  }
+  function stagePoint(e){
+    var r = stage.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  }
+  function toImage(p){
+    return { x:(p.x - state.tx) / state.scale, y:(p.y - state.ty) / state.scale };
+  }
+  function centerOnBox(box){
+    var r = stage.getBoundingClientRect();
+    if(r.width < 10 || r.height < 10){ state.centerOnReturn = true; return; }
+    var cx = (box.x0 + box.x1) / 2, cy = (box.y0 + box.y1) / 2;
+    if(state.scale < state.fitScale * 1.15) state.scale = state.fitScale * 1.15;
+    state.tx = r.width / 2 - cx * state.scale;
+    state.ty = r.height / 2 - cy * state.scale;
+    clampPan(); applyTransform();
+  }
+
+  /* ---------------- boxes ---------------- */
+  function currentBoxes(){ return state.unit === "word" && state.words.length ? state.words : state.lines; }
+  function renderBoxes(){
+    boxesEl.innerHTML = "";
+    boxesEl.className = "boxes" + (state.showBoxes ? "" : " hidden");
+    if(!state.hasImage) return;
+    var list = currentBoxes();
+    for(var i=0;i<list.length;i++){
+      var b = list[i].bbox, d = document.createElement("div");
+      d.className = "box" + (state.selectedIds[list[i].id] ? " selected" : "");
+      d.style.left = (b.x0 / state.imgW * 100) + "%";
+      d.style.top = (b.y0 / state.imgH * 100) + "%";
+      d.style.width = ((b.x1 - b.x0) / state.imgW * 100) + "%";
+      d.style.height = ((b.y1 - b.y0) / state.imgH * 100) + "%";
+      d.setAttribute("data-id", list[i].id);
+      boxesEl.appendChild(d);
+    }
+  }
+  function refreshSelectedClasses(){
+    var kids = boxesEl.children;
+    for(var i=0;i<kids.length;i++){
+      var id = kids[i].getAttribute("data-id");
+      kids[i].className = "box" + (state.selectedIds[id] ? " selected" : "");
+    }
+  }
+
+  /* ---------------- text helpers ---------------- */
+  var JP = /[぀-ヿ㐀-鿿々ー]/;
+  function cleanText(t){
+    if(!t) return "";
+    var s = String(t).replace(/\s+/g, " ").trim();
+    for(var i=0;i<3;i++){
+      s = s.replace(/([぀-ヿ㐀-鿿々ー]) ([぀-ヿ㐀-鿿々ー])/g, "$1$2");
+    }
+    return s;
+  }
+  function joinParts(parts){
+    var out = "";
+    for(var i=0;i<parts.length;i++){
+      var p = parts[i]; if(!p) continue;
+      if(!out){ out = p; continue; }
+      var a = out.charAt(out.length-1), b = p.charAt(0);
+      out += (JP.test(a) || JP.test(b)) ? p : " " + p;
+    }
+    return out;
+  }
+
+  /* ---------------- selection & speech ---------------- */
+  function setSelected(items, speak){
+    state.selectedIds = {};
+    for(var i=0;i<items.length;i++) state.selectedIds[items[i].id] = true;
+    refreshSelectedClasses();
+    var text;
+    if(state.unit === "word" && items.length && items[0].lineIndex !== undefined){
+      var byLine = {}, order = [];
+      items.slice().sort(function(a,b){ return a.lineIndex - b.lineIndex || a.bbox.x0 - b.bbox.x0; })
+        .forEach(function(w){
+          if(!byLine[w.lineIndex]){ byLine[w.lineIndex] = []; order.push(w.lineIndex); }
+          byLine[w.lineIndex].push(w.text);
+        });
+      text = order.map(function(li){ return joinParts(byLine[li]); }).join("\n");
+      state.currentLine = items[0].lineIndex;
+    } else {
+      text = items.map(function(it){ return it.text; }).join("\n");
+      if(items.length && items[0].lineIndex !== undefined) state.currentLine = items[0].lineIndex;
+    }
+    state.selectedText = text;
+    if(text){
+      readText.textContent = text;
+      readText.className = "read-strip";
+    }
+    updateReadButtons();
+    markCurrentLine();
+    if(speak && text) speakText(text);
+  }
+  function updateReadButtons(){
+    $("speakBtn").disabled = !state.selectedText;
+    $("speakAllBtn").disabled = !state.fullText;
+    $("prevLineBtn").disabled = !(state.lines.length && state.currentLine > 0);
+    $("nextLineBtn").disabled = !(state.lines.length && state.currentLine >= 0 && state.currentLine < state.lines.length - 1);
+    $("copyBtn").disabled = !state.fullText;
+    $("downloadBtn").disabled = !state.fullText;
+    $("reOcrBtn").disabled = !state.hasImage;
+    $("rotateBtn").disabled = !state.hasImage;
+    $("zoomFitBtn").disabled = !state.hasImage;
+  }
+  var jaVoice = null;
+  function pickVoice(){
+    if(!("speechSynthesis" in window)) return;
+    var vs = window.speechSynthesis.getVoices();
+    for(var i=0;i<vs.length;i++){
+      if(vs[i].lang && vs[i].lang.toLowerCase().indexOf("ja") === 0){ jaVoice = vs[i]; return; }
+    }
+  }
+  if("speechSynthesis" in window){
+    pickVoice();
+    window.speechSynthesis.onvoiceschanged = pickVoice;
+  }
+  function speakText(text){
+    if(!("speechSynthesis" in window)){
+      setStatus("このブラウザでは音声読み上げが使えません。文字は大きく表示しています。", true);
+      return;
+    }
+    window.speechSynthesis.cancel();
+    var u = new SpeechSynthesisUtterance(text.replace(/\n/g, "。"));
+    u.lang = "ja-JP";
+    if(jaVoice) u.voice = jaVoice;
+    u.rate = parseFloat($("rateRange").value) || 0.9;
+    state.speaking = true;
+    u.onend = u.onerror = function(){ state.speaking = false; };
+    window.speechSynthesis.speak(u);
+  }
+  function stopSpeaking(){
+    if("speechSynthesis" in window) window.speechSynthesis.cancel();
+    state.speaking = false;
+  }
+
+  /* ---------------- hit testing ---------------- */
+  function hitBox(p, expand){
+    var list = currentBoxes(), best = null, bestDist = Infinity;
+    for(var i=0;i<list.length;i++){
+      var b = list[i].bbox;
+      var dx = Math.max(b.x0 - p.x, 0, p.x - b.x1);
+      var dy = Math.max(b.y0 - p.y, 0, p.y - b.y1);
+      var d = Math.sqrt(dx*dx + dy*dy);
+      if(d < bestDist){ bestDist = d; best = list[i]; }
+    }
+    return (best && bestDist <= expand) ? best : null;
+  }
+  function boxesTouched(p, radius){
+    var list = currentBoxes(), out = [];
+    for(var i=0;i<list.length;i++){
+      var b = list[i].bbox;
+      if(p.x >= b.x0 - radius && p.x <= b.x1 + radius && p.y >= b.y0 - radius && p.y <= b.y1 + radius){
+        out.push(list[i]);
+      }
+    }
+    return out;
+  }
+
+  /* ---------------- pointer interaction ---------------- */
+  var pointers = {};       // id -> {x,y}
+  var gesture = null;      // {kind:'pan'|'trace'|'pinch'|'maybe-tap', ...}
+  var traceItems = {}, traceOrder = [];
+  var lastTap = { t:0, x:0, y:0 };
+
+  function pointerList(){
+    var arr = [];
+    for(var k in pointers) arr.push(pointers[k]);
+    return arr;
+  }
+  function drawTrail(points){
+    var r = stage.getBoundingClientRect();
+    var dpr = Math.min(window.devicePixelRatio || 1, 2);
+    if(trail.width !== Math.round(r.width*dpr) || trail.height !== Math.round(r.height*dpr)){
+      trail.width = Math.round(r.width*dpr); trail.height = Math.round(r.height*dpr);
+    }
+    var ctx = trail.getContext("2d");
+    ctx.setTransform(dpr,0,0,dpr,0,0);
+    ctx.clearRect(0,0,r.width,r.height);
+    if(points.length < 2) return;
+    ctx.strokeStyle = "rgba(0,95,204,0.85)";
+    ctx.lineWidth = 7; ctx.lineCap = "round"; ctx.lineJoin = "round";
+    ctx.beginPath();
+    ctx.moveTo(points[0].x, points[0].y);
+    for(var i=1;i<points.length;i++) ctx.lineTo(points[i].x, points[i].y);
+    ctx.stroke();
+    ctx.strokeStyle = "rgba(255,230,0,0.9)"; ctx.lineWidth = 3;
+    ctx.stroke();
+  }
+  function clearTrail(){ drawTrail([]); }
+
+  stage.addEventListener("contextmenu", function(e){ e.preventDefault(); });
+
+  stage.addEventListener("pointerdown", function(e){
+    if(!state.hasImage) return;
+    if(e.target.closest && e.target.closest(".zoombar,.read-strip")) return;
+    e.preventDefault();
+    try{ stage.setPointerCapture(e.pointerId); }catch(err){}
+    var p = stagePoint(e);
+    pointers[e.pointerId] = p;
+    var list = pointerList();
+    if(list.length === 2){
+      // start pinch; cancel any trace/tap in progress
+      clearTrail(); traceItems = {}; traceOrder = [];
+      var a = list[0], b = list[1];
+      gesture = {
+        kind:"pinch",
+        dist: Math.hypot(a.x-b.x, a.y-b.y),
+        mid: { x:(a.x+b.x)/2, y:(a.y+b.y)/2 }
+      };
+      return;
+    }
+    if(list.length > 2) return;
+    if(state.mode === "trace"){
+      gesture = { kind:"trace", points:[p] };
+      traceItems = {}; traceOrder = [];
+      collectTrace(p);
+      drawTrail(gesture.points);
+    } else if(state.mode === "tap"){
+      gesture = { kind:"maybe-tap", start:p, last:p, t:Date.now(), moved:false };
+    } else {
+      gesture = { kind:"pan", last:p, start:p, t:Date.now(), moved:false };
+    }
+  });
+
+  function collectTrace(p){
+    var img = toImage(p);
+    var radius = 26 / state.scale;
+    var hit = boxesTouched(img, radius);
+    var changed = false;
+    for(var i=0;i<hit.length;i++){
+      if(!traceItems[hit[i].id]){
+        traceItems[hit[i].id] = hit[i];
+        traceOrder.push(hit[i]);
+        changed = true;
+      }
+    }
+    if(changed && traceOrder.length) setSelected(traceOrder.slice(), false);
+  }
+
+  stage.addEventListener("pointermove", function(e){
+    if(!state.hasImage || !pointers[e.pointerId]) return;
+    e.preventDefault();
+    var p = stagePoint(e);
+    pointers[e.pointerId] = p;
+    if(!gesture) return;
+    if(gesture.kind === "pinch"){
+      var list = pointerList();
+      if(list.length < 2) return;
+      var a = list[0], b = list[1];
+      var dist = Math.hypot(a.x-b.x, a.y-b.y);
+      var mid = { x:(a.x+b.x)/2, y:(a.y+b.y)/2 };
+      state.tx += mid.x - gesture.mid.x;
+      state.ty += mid.y - gesture.mid.y;
+      if(gesture.dist > 0) zoomAt(mid.x, mid.y, dist / gesture.dist);
+      gesture.dist = dist; gesture.mid = mid;
+      clampPan(); applyTransform();
+    } else if(gesture.kind === "trace"){
+      gesture.points.push(p);
+      drawTrail(gesture.points);
+      collectTrace(p);
+    } else if(gesture.kind === "pan" || gesture.kind === "maybe-tap"){
+      var dx = p.x - gesture.last.x, dy = p.y - gesture.last.y;
+      if(Math.hypot(p.x - gesture.start.x, p.y - gesture.start.y) > 12) gesture.moved = true;
+      if(gesture.moved){
+        state.tx += dx; state.ty += dy;
+        clampPan(); applyTransform();
+      }
+      gesture.last = p;
+    }
+  });
+
+  function endPointer(e){
+    var p = stagePoint(e);
+    var wasPinch = gesture && gesture.kind === "pinch";
+    delete pointers[e.pointerId];
+    if(wasPinch){
+      if(pointerList().length === 0) gesture = null;
+      else gesture = { kind:"pan", last:pointerList()[0], start:pointerList()[0], t:Date.now(), moved:true };
+      return;
+    }
+    if(!gesture) return;
+    var g = gesture; gesture = null;
+    if(g.kind === "trace"){
+      clearTrail();
+      if(traceOrder.length){
+        setSelected(traceOrder.slice(), true);
+        setStatus("なぞったところを読みます。もう一度聞くときは下の「もう一度」を押してください。");
+      } else {
+        setStatus("文字が見つかりませんでした。黄色い枠のあるところをなぞってください。", true);
+      }
+      traceItems = {}; traceOrder = [];
+    } else if(g.kind === "maybe-tap" && !g.moved && Date.now() - g.t < 700){
+      var img = toImage(p);
+      var expand = Math.max(48 / state.scale, 24);
+      var hit = hitBox(img, expand);
+      if(hit){
+        setSelected([hit], true);
+        setStatus("タップしたところを読みます。");
+      } else if(currentBoxes().length){
+        setStatus("近くに文字が見つかりませんでした。枠のあるところをタップしてください。", true);
+      } else {
+        setStatus("まだ文字が読み取られていません。読み取りが終わるまで待ってください。", true);
+      }
+    } else if(g.kind === "pan" && !g.moved && Date.now() - g.t < 400){
+      var now = Date.now();
+      if(now - lastTap.t < 380 && Math.hypot(p.x-lastTap.x, p.y-lastTap.y) < 60){
+        var r = stage.getBoundingClientRect();
+        if(state.scale > state.fitScale * 1.4) fitView();
+        else zoomAt(p.x, p.y, (state.fitScale * 2.6) / state.scale);
+        lastTap.t = 0;
+      } else {
+        lastTap = { t:now, x:p.x, y:p.y };
+      }
+    }
+  }
+  stage.addEventListener("pointerup", endPointer);
+  stage.addEventListener("pointercancel", function(e){
+    delete pointers[e.pointerId];
+    gesture = null; clearTrail(); traceItems = {}; traceOrder = [];
+  });
+
+  stage.addEventListener("wheel", function(e){
+    if(!state.hasImage) return;
+    if(e.target.closest && e.target.closest(".read-strip")) return;
+    e.preventDefault();
+    var p = stagePoint(e);
+    zoomAt(p.x, p.y, Math.exp(-e.deltaY * 0.0016));
+  }, { passive:false });
+
+  stage.addEventListener("keydown", function(e){
+    if(!state.hasImage) return;
+    var r = stage.getBoundingClientRect(), step = 60;
+    if(e.key === "+" || e.key === "="){ zoomAt(r.width/2, r.height/2, 1.25); e.preventDefault(); }
+    else if(e.key === "-"){ zoomAt(r.width/2, r.height/2, 0.8); e.preventDefault(); }
+    else if(e.key === "0"){ fitView(); e.preventDefault(); }
+    else if(e.key === "ArrowLeft"){ state.tx += step; clampPan(); applyTransform(); e.preventDefault(); }
+    else if(e.key === "ArrowRight"){ state.tx -= step; clampPan(); applyTransform(); e.preventDefault(); }
+    else if(e.key === "ArrowUp"){ state.ty += step; clampPan(); applyTransform(); e.preventDefault(); }
+    else if(e.key === "ArrowDown"){ state.ty -= step; clampPan(); applyTransform(); e.preventDefault(); }
+    else if(e.key === "Escape"){ stopSpeaking(); }
+  });
+
+  $("zoomInBtn").addEventListener("click", function(){
+    var r = stage.getBoundingClientRect(); zoomAt(r.width/2, r.height/2, 1.4);
+  });
+  $("zoomOutBtn").addEventListener("click", function(){
+    var r = stage.getBoundingClientRect(); zoomAt(r.width/2, r.height/2, 1/1.4);
+  });
+  $("zoomFitBtn").addEventListener("click", fitView);
+
+  var resizeTimer = null;
+  window.addEventListener("resize", function(){
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(function(){
+      if(!state.hasImage) return;
+      var wasFit = Math.abs(state.scale - state.fitScale) < 0.001;
+      var r = stage.getBoundingClientRect();
+      state.fitScale = Math.min(r.width / state.imgW, r.height / state.imgH);
+      if(wasFit) fitView(); else { clampPan(); applyTransform(); }
+      clearTrail();
+    }, 120);
+  });
+
+  /* ---------------- view switching (central stage only) ---------------- */
+  var VIEW_NAMES = { photo:"写真", list:"読み取った文字の一覧", settings:"設定" };
+  function switchView(name, silent){
+    var prev = state.view;
+    state.view = name;
+    $("viewPhoto").hidden = name !== "photo";
+    $("viewList").hidden = name !== "list";
+    $("viewSettings").hidden = name !== "settings";
+    document.querySelectorAll("[data-view]").forEach(function(b){
+      b.setAttribute("aria-pressed", b.getAttribute("data-view") === name ? "true" : "false");
+    });
+    if(name === "photo"){
+      if(state.pendingFit) requestAnimationFrame(fitView);
+      else if(state.centerOnReturn && state.currentLine >= 0 && state.lines[state.currentLine]){
+        var line = state.lines[state.currentLine];
+        requestAnimationFrame(function(){ centerOnBox(line.bbox); });
+      }
+      state.centerOnReturn = false;
+      if(!silent){
+        updateHint();
+        if(prev !== "photo"){
+          var photoBtn = document.querySelector('[data-view="photo"]');
+          if(photoBtn) photoBtn.focus({ preventScroll:true });
+        }
+      }
+    } else if(!silent){
+      setStatus(VIEW_NAMES[name] + "を表示しています。上の「写真」ボタンで写真に戻れます。");
+      var title = $(name === "list" ? "listTitle" : "settingsTitle");
+      if(title) title.focus({ preventScroll:true });
+    }
+  }
+  document.querySelectorAll("[data-view]").forEach(function(b){
+    b.addEventListener("click", function(){ switchView(b.getAttribute("data-view")); });
+  });
+
+  /* ---------------- mode / unit / settings ---------------- */
+  function segWire(attr, fn){
+    var btns = document.querySelectorAll("[" + attr + "]");
+    btns.forEach(function(b){
+      b.addEventListener("click", function(){
+        btns.forEach(function(x){ x.setAttribute("aria-pressed", x === b ? "true" : "false"); });
+        fn(b.getAttribute(attr));
+      });
+    });
+  }
+  segWire("data-mode", function(v){ state.mode = v; updateHint(); });
+  segWire("data-unit", function(v){
+    state.unit = v;
+    state.selectedIds = {}; renderBoxes();
+  });
+  segWire("data-theme-btn", function(v){ document.body.setAttribute("data-theme", v); });
+  segWire("data-textsize-btn", function(v){ document.body.setAttribute("data-textsize", v); });
+
+  $("filterSelect").addEventListener("change", function(e){
+    photoCanvas.className = "photo" + (e.target.value ? " " + e.target.value : "");
+  });
+  $("boxesToggle").addEventListener("click", function(){
+    state.showBoxes = !state.showBoxes;
+    this.setAttribute("aria-pressed", state.showBoxes ? "true" : "false");
+    $("boxesState").textContent = state.showBoxes ? "する" : "しない";
+    renderBoxes();
+  });
+  $("rateRange").addEventListener("input", function(e){
+    $("rateVal").textContent = parseFloat(e.target.value).toFixed(1) + "倍";
+  });
+
+  /* ---------------- reading controls ---------------- */
+  $("speakBtn").addEventListener("click", function(){ if(state.selectedText) speakText(state.selectedText); });
+  $("stopBtn").addEventListener("click", function(){ stopSpeaking(); setStatus("読み上げを止めました。"); });
+  $("speakAllBtn").addEventListener("click", function(){
+    if(state.fullText){ speakText(state.fullText); setStatus("全文を読みます。止めるときは下の「止める」を押してください。"); }
+  });
+  function goLine(idx){
+    if(idx < 0 || idx >= state.lines.length) return;
+    var line = state.lines[idx];
+    state.currentLine = idx;
+    if(state.unit !== "line"){
+      // keep unit, but select the line's words if available
+      var ws = state.words.filter(function(w){ return w.lineIndex === idx; });
+      setSelected(ws.length ? ws : [line], true);
+    } else {
+      setSelected([line], true);
+    }
+    if(state.view === "photo") centerOnBox(line.bbox);
+    else state.centerOnReturn = true;
+    setStatus((idx+1) + "行目を読みます（全部で" + state.lines.length + "行）。");
+  }
+  $("prevLineBtn").addEventListener("click", function(){ goLine(state.currentLine - 1); });
+  $("nextLineBtn").addEventListener("click", function(){ goLine(state.currentLine + 1); });
+
+  /* ---------------- full text list ---------------- */
+  function renderLines(){
+    var wrap = $("lines");
+    wrap.innerHTML = "";
+    if(!state.lines.length){
+      var d = document.createElement("div");
+      d.className = "none";
+      d.textContent = state.hasImage
+        ? "文字が見つかりませんでした。近づいて撮り直すか、回転・縦書き設定を試してください。"
+        : "まだ文字は読み取られていません。";
+      wrap.appendChild(d);
+      return;
+    }
+    state.lines.forEach(function(line, i){
+      var b = document.createElement("button");
+      b.type = "button";
+      b.className = "line-btn" + (i === state.currentLine ? " current" : "");
+      b.setAttribute("data-line", i);
+      var no = document.createElement("span"); no.className = "no"; no.textContent = i + 1;
+      var tx = document.createElement("span"); tx.textContent = line.text;
+      b.appendChild(no); b.appendChild(tx);
+      b.addEventListener("click", function(){ switchView("photo"); goLine(i); });
+      wrap.appendChild(b);
+    });
+  }
+  function markCurrentLine(){
+    var kids = $("lines").querySelectorAll(".line-btn");
+    kids.forEach(function(k){
+      k.className = "line-btn" + (parseInt(k.getAttribute("data-line"),10) === state.currentLine ? " current" : "");
+    });
+    updateReadButtons();
+  }
+  $("copyBtn").addEventListener("click", function(){
+    if(!state.fullText) return;
+    function done(){ setStatus("全文をコピーしました。"); }
+    function fail(){ setStatus("コピーできませんでした。「テキストで保存」を使ってください。", true); }
+    if(navigator.clipboard && navigator.clipboard.writeText){
+      navigator.clipboard.writeText(state.fullText).then(done, fail);
+    } else {
+      var ta = document.createElement("textarea");
+      ta.value = state.fullText; document.body.appendChild(ta);
+      ta.select();
+      try{ document.execCommand("copy") ? done() : fail(); }catch(e){ fail(); }
+      document.body.removeChild(ta);
+    }
+  });
+  $("downloadBtn").addEventListener("click", function(){
+    if(!state.fullText) return;
+    var blob = new Blob([state.fullText], { type:"text/plain;charset=utf-8" });
+    var a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = "yomitora-text.txt";
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    setTimeout(function(){ URL.revokeObjectURL(a.href); }, 4000);
+  });
+
+  /* ---------------- image loading ---------------- */
+  var MAX_DIM = 3000;
+  function setSourceCanvas(srcCanvas){
+    state.imgW = srcCanvas.width; state.imgH = srcCanvas.height;
+    photoCanvas.width = srcCanvas.width; photoCanvas.height = srcCanvas.height;
+    photoCanvas.getContext("2d").drawImage(srcCanvas, 0, 0);
+    world.style.width = state.imgW + "px";
+    world.style.height = state.imgH + "px";
+    world.hidden = false;
+    emptyBtn.hidden = true;
+    zoombar.hidden = false;
+    state.hasImage = true;
+    state.lines = []; state.words = []; state.fullText = "";
+    state.selectedIds = {}; state.selectedText = ""; state.currentLine = -1;
+    readText.textContent = "タップしたり、なぞったりした文字が、ここに大きく出ます。";
+    readText.className = "read-strip placeholder";
+    renderBoxes(); renderLines(); updateReadButtons();
+    switchView("photo", true);
+    requestAnimationFrame(fitView);
+  }
+  function loadFile(file){
+    if(!file) return;
+    if(file.type && file.type.indexOf("image/") !== 0){
+      setStatus("画像ファイルを選んでください。", true); return;
+    }
+    setStatus("写真を開いています…");
+    function fromBitmap(bmp){
+      var scale = Math.min(1, MAX_DIM / Math.max(bmp.width, bmp.height));
+      var c = document.createElement("canvas");
+      c.width = Math.max(1, Math.round(bmp.width * scale));
+      c.height = Math.max(1, Math.round(bmp.height * scale));
+      c.getContext("2d").drawImage(bmp, 0, 0, c.width, c.height);
+      setSourceCanvas(c);
+      runOcr();
+    }
+    if(window.createImageBitmap){
+      createImageBitmap(file, { imageOrientation:"from-image" })
+        .then(fromBitmap)
+        .catch(function(){ createImageBitmap(file).then(fromBitmap).catch(fallbackImg); });
+    } else fallbackImg();
+    function fallbackImg(){
+      var url = URL.createObjectURL(file);
+      var img = new Image();
+      img.onload = function(){
+        var scale = Math.min(1, MAX_DIM / Math.max(img.naturalWidth, img.naturalHeight));
+        var c = document.createElement("canvas");
+        c.width = Math.max(1, Math.round(img.naturalWidth * scale));
+        c.height = Math.max(1, Math.round(img.naturalHeight * scale));
+        c.getContext("2d").drawImage(img, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(url);
+        setSourceCanvas(c);
+        runOcr();
+      };
+      img.onerror = function(){ setStatus("写真を開けませんでした。別の写真を試してください。", true); };
+      img.src = url;
+    }
+  }
+  $("pickBtn").addEventListener("click", function(){ fileInput.click(); });
+  emptyBtn.addEventListener("click", function(){ fileInput.click(); });
+  fileInput.addEventListener("change", function(){
+    if(fileInput.files && fileInput.files[0]) loadFile(fileInput.files[0]);
+    fileInput.value = "";
+  });
+  ["dragover","dragenter"].forEach(function(ev){
+    stage.addEventListener(ev, function(e){ e.preventDefault(); });
+  });
+  stage.addEventListener("drop", function(e){
+    e.preventDefault();
+    var f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if(f) loadFile(f);
+  });
+  document.addEventListener("paste", function(e){
+    var items = e.clipboardData && e.clipboardData.items;
+    if(!items) return;
+    for(var i=0;i<items.length;i++){
+      if(items[i].type.indexOf("image/") === 0){
+        loadFile(items[i].getAsFile());
+        break;
+      }
+    }
+  });
+
+  $("sampleBtn").addEventListener("click", function(){
+    var c = document.createElement("canvas");
+    c.width = 1400; c.height = 920;
+    var x = c.getContext("2d");
+    x.fillStyle = "#ffffff"; x.fillRect(0,0,c.width,c.height);
+    x.strokeStyle = "#111418"; x.lineWidth = 6;
+    x.strokeRect(36,36,c.width-72,c.height-72);
+    x.fillStyle = "#111418";
+    x.textBaseline = "top";
+    x.font = "bold 92px 'Hiragino Sans','Yu Gothic','Noto Sans JP',sans-serif";
+    x.fillText("あしたの予定", 110, 100);
+    x.font = "68px 'Hiragino Sans','Yu Gothic','Noto Sans JP',sans-serif";
+    var lines = [
+      "午前九時から図書館で",
+      "新しい本を借ります。",
+      "帰りに駅前の店で",
+      "牛乳とパンを買います。",
+      "雨が降ったら傘を忘れずに。"
+    ];
+    lines.forEach(function(t,i){ x.fillText(t, 110, 280 + i*118); });
+    setSourceCanvas(c);
+    setStatus("サンプルの文字を読み取ります。終わったら、読みたい行をタップしてください。");
+    runOcr();
+  });
+
+  $("rotateBtn").addEventListener("click", function(){
+    if(!state.hasImage) return;
+    var c = document.createElement("canvas");
+    c.width = photoCanvas.height; c.height = photoCanvas.width;
+    var x = c.getContext("2d");
+    x.translate(c.width/2, c.height/2);
+    x.rotate(Math.PI/2);
+    x.drawImage(photoCanvas, -photoCanvas.width/2, -photoCanvas.height/2);
+    stopSpeaking();
+    setSourceCanvas(c);
+    runOcr();
+  });
+  $("reOcrBtn").addEventListener("click", function(){ if(state.hasImage){ switchView("photo"); runOcr(); } });
+
+  /* ---------------- OCR (on-device, Tesseract.js) ---------------- */
+  var STATUS_JA = {
+    "loading tesseract core":"OCRエンジンを読み込んでいます…",
+    "initializing tesseract":"OCRエンジンを準備しています…",
+    "loading language traineddata":"ことばのデータを読み込んでいます…（初回は少し時間がかかります）",
+    "initializing api":"準備しています…",
+    "recognizing text":"文字を読み取っています…"
+  };
+  function showProgress(label, pct){
+    progressEl.hidden = false;
+    progressLabel.textContent = label;
+    var p = Math.max(0, Math.min(100, Math.round((pct || 0) * 100)));
+    progressBar.style.width = p + "%";
+    progressPct.textContent = p + "%";
+  }
+  function hideProgress(){ progressEl.hidden = true; }
+
+  function extractResults(data, ratio){
+    var lines = [], words = [];
+    function conv(b){
+      return { x0:b.x0*ratio, y0:b.y0*ratio, x1:b.x1*ratio, y1:b.y1*ratio };
+    }
+    function addLine(lineObj){
+      var text = cleanText(lineObj.text);
+      if(!text || !lineObj.bbox) return;
+      var idx = lines.length;
+      var line = { id:"L"+idx, text:text, bbox:conv(lineObj.bbox), lineIndex:idx };
+      lines.push(line);
+      (lineObj.words || []).forEach(function(w){
+        var wt = cleanText(w.text);
+        if(!wt || !w.bbox) return;
+        words.push({ id:"W"+words.length, text:wt, bbox:conv(w.bbox), lineIndex:idx });
+      });
+    }
+    if(data.blocks && data.blocks.length){
+      data.blocks.forEach(function(block){
+        (block.paragraphs || []).forEach(function(para){
+          (para.lines || []).forEach(addLine);
+        });
+      });
+    } else if(data.lines && data.lines.length){
+      data.lines.forEach(addLine);
+    }
+    if(!lines.length && data.text && cleanText(data.text)){
+      cleanText(data.text).split(/\n+/).forEach(function(t, i){
+        if(t) lines.push({ id:"L"+i, text:t, bbox:{x0:0,y0:0,x1:state.imgW,y1:state.imgH}, lineIndex:i });
+      });
+    }
+    return { lines:lines, words:words };
+  }
+
+  function runOcr(){
+    if(!state.hasImage) return;
+    var seq = ++state.ocrSeq;
+    stopSpeaking();
+    if(typeof Tesseract === "undefined"){
+      hideProgress();
+      setStatus("OCRエンジンを読み込めませんでした。インターネット接続を確認して、「この設定で読み直す」を押してください。写真の拡大・移動はそのまま使えます。", true);
+      return;
+    }
+    // OCR用の画像：小さすぎる写真は拡大、大きすぎる写真は縮小（端末内のみで処理）
+    var maxDim = Math.max(photoCanvas.width, photoCanvas.height);
+    var factor = 1;
+    if(maxDim > 2600) factor = 2600 / maxDim;
+    else if(maxDim < 1400) factor = Math.min(2, 1400 / maxDim);
+    var oc = document.createElement("canvas");
+    oc.width = Math.round(photoCanvas.width * factor);
+    oc.height = Math.round(photoCanvas.height * factor);
+    var octx = oc.getContext("2d");
+    octx.fillStyle = "#ffffff"; octx.fillRect(0,0,oc.width,oc.height);
+    octx.drawImage(photoCanvas, 0, 0, oc.width, oc.height);
+
+    var lang = $("langSelect").value;
+    showProgress("文字の読み取りを準備しています…", 0);
+    setStatus("文字を読み取っています。写真は端末の外へ送信されません。");
+
+    oc.toBlob(function(blob){
+      if(seq !== state.ocrSeq) return;
+      if(!blob){ hideProgress(); setStatus("読み取り用の画像を作れませんでした。", true); return; }
+      Tesseract.createWorker(lang, 1, {
+        logger: function(m){
+          if(seq !== state.ocrSeq) return;
+          showProgress(STATUS_JA[m.status] || "文字を読み取っています…", m.progress || 0);
+        }
+      }).then(function(worker){
+        if(seq !== state.ocrSeq){ worker.terminate(); return; }
+        state.ocrWorker = worker;
+        return worker.recognize(blob).then(function(result){
+          return worker.terminate().then(function(){ return result; });
+        });
+      }).then(function(result){
+        if(!result || seq !== state.ocrSeq) return;
+        state.ocrWorker = null;
+        hideProgress();
+        var got = extractResults(result.data, 1 / factor);
+        state.lines = got.lines;
+        state.words = got.words;
+        state.fullText = state.lines.map(function(l){ return l.text; }).join("\n");
+        state.selectedIds = {}; state.selectedText = ""; state.currentLine = -1;
+        renderBoxes(); renderLines(); updateReadButtons();
+        if(state.lines.length){
+          setStatus("読み取りが終わりました（" + state.lines.length + "行）。読みたいところをタップするか、なぞってください。");
+        } else {
+          setStatus("文字が見つかりませんでした。文字が大きく写るように撮り直すか、回転・縦書き設定を試してください。", true);
+        }
+      }).catch(function(err){
+        if(seq !== state.ocrSeq) return;
+        state.ocrWorker = null;
+        hideProgress();
+        setStatus("読み取りに失敗しました。インターネット接続を確認して、「この設定で読み直す」を押してください。", true);
+      });
+    }, "image/png");
+  }
+
+  $("cancelOcrBtn").addEventListener("click", function(){
+    state.ocrSeq++;
+    if(state.ocrWorker){
+      try{ state.ocrWorker.terminate(); }catch(e){}
+      state.ocrWorker = null;
+    }
+    hideProgress();
+    setStatus("読み取りをやめました。写真の拡大・移動はそのまま使えます。「この設定で読み直す」で再開できます。");
+  });
+
+  updateHint();
+  updateReadButtons();
+})();
+</script>
+</body>
+</html>
